@@ -389,11 +389,13 @@
 
                 // Scene Collections
                 var stars = [];
+                var sparkleStars = [];
                 var bokehDust = [];
                 var shootingStars = [];
                 var rockets = [];
                 var particles = [];
                 var skyGlows = [];
+                var moonState = { x: 0, y: 0, r: 34, phase: 0 };
 
                 // Auto-fire control
                 var autoFireInterval = 85;
@@ -419,17 +421,37 @@
                     canvas.style.height = height + 'px';
                     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
+                    // Moon placement (upper-right sky, responsive)
+                    moonState.r = Math.max(24, Math.min(46, Math.min(width, height) * 0.062));
+                    moonState.x = width - Math.max(moonState.r * 2.2, width * 0.14);
+                    moonState.y = Math.max(moonState.r * 2.1, height * 0.14);
+
                     // Twinkling stars
                     stars = [];
-                    var starCount = Math.min(180, Math.floor((width * height) / 7000));
+                    var starCount = Math.min(220, Math.floor((width * height) / 5600));
                     for (var i = 0; i < starCount; i++) {
                         stars.push({
                             x: Math.random() * width,
-                            y: Math.random() * height * 0.9,
-                            r: rand(0.5, 1.8),
-                            alpha: rand(0.2, 0.95),
-                            speed: rand(0.005, 0.02),
-                            dir: Math.random() > 0.5 ? 1 : -1
+                            y: Math.random() * height * 0.88,
+                            r: rand(0.55, 1.95),
+                            alpha: rand(0.25, 0.98),
+                            speed: rand(0.005, 0.022),
+                            dir: Math.random() > 0.5 ? 1 : -1,
+                            tint: Math.random() > 0.78 ? '#FFF3C4' : (Math.random() > 0.5 ? '#DCEEFF' : '#FFFFFF')
+                        });
+                    }
+
+                    // Four-point sparkling stars
+                    sparkleStars = [];
+                    var sparkleCount = Math.max(8, Math.min(18, Math.floor(width / 85)));
+                    for (var k = 0; k < sparkleCount; k++) {
+                        sparkleStars.push({
+                            x: rand(width * 0.05, width * 0.92),
+                            y: rand(height * 0.05, height * 0.52),
+                            size: rand(4.5, 9.5),
+                            phase: rand(0, Math.PI * 2),
+                            speed: rand(0.018, 0.038),
+                            color: Math.random() > 0.5 ? '#FFF4C2' : '#E0F7FF'
                         });
                     }
 
@@ -451,6 +473,82 @@
 
                 window.addEventListener('resize', resizeCanvas);
                 resizeCanvas();
+
+                // Draw Moon with soft halo and subtle craters
+                function drawMoon() {
+                    moonState.phase += 0.012;
+                    var pulse = 1 + Math.sin(moonState.phase) * 0.04;
+                    var mx = moonState.x;
+                    var my = moonState.y;
+                    var mr = moonState.r;
+
+                    ctx.save();
+                    // Outer atmospheric halo
+                    var halo = ctx.createRadialGradient(mx, my, mr * 0.6, mx, my, mr * 3.8 * pulse);
+                    halo.addColorStop(0, 'rgba(255, 243, 196, 0.34)');
+                    halo.addColorStop(0.45, 'rgba(255, 218, 138, 0.11)');
+                    halo.addColorStop(1, 'rgba(255, 218, 138, 0)');
+                    ctx.globalAlpha = 1;
+                    ctx.fillStyle = halo;
+                    ctx.beginPath();
+                    ctx.arc(mx, my, mr * 3.8 * pulse, 0, Math.PI * 2);
+                    ctx.fill();
+
+                    // Moon disc
+                    var disc = ctx.createRadialGradient(mx - mr * 0.28, my - mr * 0.28, mr * 0.15, mx, my, mr);
+                    disc.addColorStop(0, '#FFFDF2');
+                    disc.addColorStop(0.68, '#FFEAA7');
+                    disc.addColorStop(1, '#E8C574');
+                    ctx.globalAlpha = 0.94;
+                    ctx.fillStyle = disc;
+                    ctx.beginPath();
+                    ctx.arc(mx, my, mr, 0, Math.PI * 2);
+                    ctx.fill();
+
+                    // Subtle craters clipped inside the moon
+                    ctx.save();
+                    ctx.beginPath();
+                    ctx.arc(mx, my, mr, 0, Math.PI * 2);
+                    ctx.clip();
+
+                    var craters = [
+                        { dx: -0.32, dy: -0.18, r: 0.18, a: 0.12 },
+                        { dx: 0.24,  dy: -0.26, r: 0.12, a: 0.10 },
+                        { dx: 0.14,  dy: 0.24,  r: 0.22, a: 0.11 },
+                        { dx: -0.22, dy: 0.30,  r: 0.10, a: 0.09 }
+                    ];
+                    for (var c = 0; c < craters.length; c++) {
+                        var cr = craters[c];
+                        ctx.globalAlpha = cr.a;
+                        ctx.fillStyle = '#B88D3B';
+                        ctx.beginPath();
+                        ctx.arc(mx + mr * cr.dx, my + mr * cr.dy, mr * cr.r, 0, Math.PI * 2);
+                        ctx.fill();
+                    }
+                    ctx.restore();
+                    ctx.restore();
+                }
+
+                // Draw Four-Point Sparkling Star
+                function drawSparkleStar(st) {
+                    st.phase += st.speed;
+                    var factor = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(st.phase));
+                    var len = st.size * factor;
+                    var arm = len * 0.22;
+
+                    ctx.save();
+                    ctx.globalAlpha = 0.45 + 0.5 * factor;
+                    ctx.fillStyle = st.color;
+                    ctx.beginPath();
+                    ctx.moveTo(st.x, st.y - len);
+                    ctx.quadraticCurveTo(st.x + arm, st.y - arm, st.x + len, st.y);
+                    ctx.quadraticCurveTo(st.x + arm, st.y + arm, st.x, st.y + len);
+                    ctx.quadraticCurveTo(st.x - arm, st.y + arm, st.x - len, st.y);
+                    ctx.quadraticCurveTo(st.x - arm, st.y - arm, st.x, st.y - len);
+                    ctx.closePath();
+                    ctx.fill();
+                    ctx.restore();
+                }
 
                 // Rocket Class (with ascending trail)
                 function Rocket(sx, sy, tx, ty, palette, shellType, scale) {
@@ -653,6 +751,9 @@
                     ctx.fillStyle = 'rgba(4, 6, 13, 0.22)';
                     ctx.fillRect(0, 0, width, height);
 
+                    // Moon in the night sky
+                    drawMoon();
+
                     // Sky Glow Flashes
                     for (var g = skyGlows.length - 1; g >= 0; g--) {
                         var glow = skyGlows[g];
@@ -675,10 +776,15 @@
                         if (st.alpha >= 1) { st.alpha = 1; st.dir = -1; }
                         if (st.alpha <= 0.15) { st.alpha = 0.15; st.dir = 1; }
                         ctx.globalAlpha = st.alpha;
-                        ctx.fillStyle = '#ffffff';
+                        ctx.fillStyle = st.tint;
                         ctx.beginPath();
                         ctx.arc(st.x, st.y, st.r, 0, Math.PI * 2);
                         ctx.fill();
+                    }
+
+                    // Four-Point Sparkling Stars
+                    for (var k = 0; k < sparkleStars.length; k++) {
+                        drawSparkleStar(sparkleStars[k]);
                     }
 
                     // Golden Bokeh Dust
