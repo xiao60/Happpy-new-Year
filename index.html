@@ -388,80 +388,194 @@
                 var replayBtn = document.getElementById('replayBtn');
                 var replayHint = document.getElementById('replayHint');
 
+                // ================= Upgraded Web Audio Firework Sound Engine =================
                 var audioCtx = null;
                 var soundEnabled = false;
                 var noiseBuffer = null;
+                var masterGain = null;
+                var ambientGain = null;
+                var ambientOscs = [];
+                var lastBoomTime = 0;
 
                 function ensureAudio() {
                     if (!audioCtx) {
                         var AudioContextClass = window.AudioContext || window.webkitAudioContext;
                         if (!AudioContextClass) return null;
                         audioCtx = new AudioContextClass();
-                        var bufferSize = audioCtx.sampleRate * 1.5;
+
+                        var compressor = audioCtx.createDynamicsCompressor();
+                        compressor.threshold.value = -16;
+                        compressor.knee.value = 18;
+                        compressor.ratio.value = 6;
+                        compressor.attack.value = 0.004;
+                        compressor.release.value = 0.18;
+
+                        masterGain = audioCtx.createGain();
+                        masterGain.gain.value = 0.85;
+
+                        compressor.connect(masterGain);
+                        masterGain.connect(audioCtx.destination);
+
+                        var bufferSize = audioCtx.sampleRate * 2;
                         noiseBuffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
                         var output = noiseBuffer.getChannelData(0);
                         for (var i = 0; i < bufferSize; i++) output[i] = Math.random() * 2 - 1;
+
+                        ambientGain = audioCtx.createGain();
+                        ambientGain.gain.value = 0.0001;
+                        var padFilter = audioCtx.createBiquadFilter();
+                        padFilter.type = 'lowpass';
+                        padFilter.frequency.value = 420;
+                        ambientGain.connect(padFilter);
+                        padFilter.connect(masterGain);
+
+                        var freqs = [130.81, 196.0, 246.94];
+                        freqs.forEach(function (f, idx) {
+                            var osc = audioCtx.createOscillator();
+                            osc.type = idx === 0 ? 'triangle' : 'sine';
+                            osc.frequency.value = f;
+                            osc.detune.value = (idx - 1) * 5;
+                            osc.connect(ambientGain);
+                            osc.start();
+                            ambientOscs.push(osc);
+                        });
                     }
-                    if (audioCtx.state === 'suspended') audioCtx.resume();
+                    if (audioCtx.state === 'suspended') {
+                        audioCtx.resume();
+                    }
                     return audioCtx;
                 }
 
-                function playBoom(volumeScale) {
-                    if (!soundEnabled) return;
-                    var ac = ensureAudio();
-                    if (!ac || !noiseBuffer) return;
-                    var now = ac.currentTime;
-                    var vol = Math.min(0.28, (volumeScale || 1) * 0.18);
-
-                    var osc = ac.createOscillator();
-                    var oscGain = ac.createGain();
-                    osc.type = 'sine';
-                    osc.frequency.setValueAtTime(115, now);
-                    osc.frequency.exponentialRampToValueAtTime(34, now + 0.35);
-                    oscGain.gain.setValueAtTime(vol, now);
-                    oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
-                    osc.connect(oscGain);
-                    oscGain.connect(ac.destination);
-                    osc.start(now);
-                    osc.stop(now + 0.45);
-
-                    var noise = ac.createBufferSource();
-                    noise.buffer = noiseBuffer;
-                    var filter = ac.createBiquadFilter();
-                    filter.type = 'lowpass';
-                    filter.frequency.setValueAtTime(900, now);
-                    filter.frequency.exponentialRampToValueAtTime(180, now + 0.55);
-                    var nGain = ac.createGain();
-                    nGain.gain.setValueAtTime(vol * 0.75, now);
-                    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.65);
-                    noise.connect(filter);
-                    filter.connect(nGain);
-                    nGain.connect(ac.destination);
-                    noise.start(now);
-                    noise.stop(now + 0.7);
+                function createPanNode(ac, xRatio) {
+                    if (typeof ac.createStereoPanner === 'function') {
+                        var pan = ac.createStereoPanner();
+                        var clamped = Math.max(-0.85, Math.min(0.85, (xRatio - 0.5) * 1.6));
+                        pan.pan.value = clamped;
+                        pan.connect(masterGain);
+                        return pan;
+                    }
+                    return masterGain;
                 }
 
-                function playCrackleBurst() {
+                function playLaunchWhoosh(xRatio) {
                     if (!soundEnabled) return;
                     var ac = ensureAudio();
                     if (!ac || !noiseBuffer) return;
+
                     var now = ac.currentTime;
-                    for (var i = 0; i < 4; i++) {
-                        var t = now + i * 0.055 + Math.random() * 0.03;
-                        var n = ac.createBufferSource();
-                        n.buffer = noiseBuffer;
-                        var f = ac.createBiquadFilter();
-                        f.type = 'highpass';
-                        f.frequency.setValueAtTime(2600, t);
+                    var out = createPanNode(ac, typeof xRatio === 'number' ? xRatio : 0.5);
+
+                    var src = ac.createBufferSource();
+                    src.buffer = noiseBuffer;
+                    src.playbackRate.value = 1.15;
+
+                    var bp = ac.createBiquadFilter();
+                    bp.type = 'bandpass';
+                    bp.Q.value = 3.2;
+                    bp.frequency.setValueAtTime(320, now);
+                    bp.frequency.exponentialRampToValueAtTime(1650, now + 0.42);
+
+                    var g = ac.createGain();
+                    g.gain.setValueAtTime(0.001, now);
+                    g.gain.linearRampToValueAtTime(0.055, now + 0.14);
+                    g.gain.exponentialRampToValueAtTime(0.001, now + 0.48);
+
+                    src.connect(bp);
+                    bp.connect(g);
+                    g.connect(out);
+                    src.start(now, Math.random() * 0.8, 0.52);
+                }
+
+                function playBoom(volumeScale, xRatio) {
+                    if (!soundEnabled) return;
+                    var ac = ensureAudio();
+                    if (!ac || !noiseBuffer) return;
+
+                    var now = ac.currentTime;
+                    if (now - lastBoomTime < 0.055) return;
+                    lastBoomTime = now;
+
+                    var out = createPanNode(ac, typeof xRatio === 'number' ? xRatio : 0.5);
+                    var s = Math.max(0.5, Math.min(1.3, volumeScale || 1));
+
+                    var sub = ac.createOscillator();
+                    var subGain = ac.createGain();
+                    sub.type = 'sine';
+                    sub.frequency.setValueAtTime(92, now);
+                    sub.frequency.exponentialRampToValueAtTime(32, now + 0.36);
+                    subGain.gain.setValueAtTime(0.24 * s, now);
+                    subGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.46);
+                    sub.connect(subGain);
+                    subGain.connect(out);
+                    sub.start(now);
+                    sub.stop(now + 0.5);
+
+                    var bodyNoise = ac.createBufferSource();
+                    bodyNoise.buffer = noiseBuffer;
+                    var lp = ac.createBiquadFilter();
+                    lp.type = 'lowpass';
+                    lp.Q.value = 0.7;
+                    lp.frequency.setValueAtTime(620 * s, now);
+                    lp.frequency.exponentialRampToValueAtTime(115, now + 0.75);
+                    var bodyGain = ac.createGain();
+                    bodyGain.gain.setValueAtTime(0.18 * s, now);
+                    bodyGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.85);
+                    bodyNoise.connect(lp);
+                    lp.connect(bodyGain);
+                    bodyGain.connect(out);
+                    bodyNoise.start(now, Math.random() * 0.6, 0.9);
+
+                    var tailNoise = ac.createBufferSource();
+                    tailNoise.buffer = noiseBuffer;
+                    var bp = ac.createBiquadFilter();
+                    bp.type = 'bandpass';
+                    bp.Q.value = 0.6;
+                    bp.frequency.setValueAtTime(280, now + 0.08);
+                    var tailGain = ac.createGain();
+                    tailGain.gain.setValueAtTime(0.0008, now);
+                    tailGain.gain.linearRampToValueAtTime(0.06 * s, now + 0.16);
+                    tailGain.gain.exponentialRampToValueAtTime(0.0008, now + 1.25);
+                    tailNoise.connect(bp);
+                    bp.connect(tailGain);
+                    tailGain.connect(out);
+                    tailNoise.start(now + 0.08, Math.random() * 0.5, 1.25);
+                }
+
+                function playCrackleBurst(xRatio) {
+                    if (!soundEnabled) return;
+                    var ac = ensureAudio();
+                    if (!ac || !noiseBuffer) return;
+
+                    var now = ac.currentTime;
+                    var out = createPanNode(ac, typeof xRatio === 'number' ? xRatio : 0.5);
+
+                    for (var i = 0; i < 6; i++) {
+                        var t = now + i * 0.065 + Math.random() * 0.04;
+                        var src = ac.createBufferSource();
+                        src.buffer = noiseBuffer;
+
+                        var bp = ac.createBiquadFilter();
+                        bp.type = 'bandpass';
+                        bp.Q.value = 4.5;
+                        bp.frequency.setValueAtTime(1700 + Math.random() * 1400, t);
+
                         var g = ac.createGain();
-                        g.gain.setValueAtTime(0.04, t);
-                        g.gain.exponentialRampToValueAtTime(0.001, t + 0.045);
-                        n.connect(f);
-                        f.connect(g);
-                        g.connect(ac.destination);
-                        n.start(t);
-                        n.stop(t + 0.05);
+                        g.gain.setValueAtTime(0.0005, t);
+                        g.gain.linearRampToValueAtTime(0.045, t + 0.006);
+                        g.gain.exponentialRampToValueAtTime(0.0005, t + 0.055);
+
+                        src.connect(bp);
+                        bp.connect(g);
+                        g.connect(out);
+                        src.start(t, Math.random() * 1.2, 0.07);
                     }
+                }
+
+                function setAmbientEnabled(enabled) {
+                    if (!audioCtx || !ambientGain) return;
+                    var now = audioCtx.currentTime;
+                    ambientGain.gain.cancelScheduledValues(now);
+                    ambientGain.gain.setTargetAtTime(enabled ? 0.032 : 0.0001, now, 0.35);
                 }
 
                 soundBtn.addEventListener('click', function (e) {
@@ -469,10 +583,12 @@
                     soundEnabled = !soundEnabled;
                     if (soundEnabled) {
                         ensureAudio();
+                        setAmbientEnabled(true);
                         soundBtn.textContent = '🔊';
                         soundBtn.classList.remove('muted');
-                        playBoom(0.8);
+                        playBoom(0.85, 0.5);
                     } else {
+                        setAmbientEnabled(false);
                         soundBtn.textContent = '🔇';
                         soundBtn.classList.add('muted');
                     }
@@ -529,7 +645,6 @@
                     }
                 }
 
-                // 由多团软化雾气组成的云层，避免单椭圆硬边
                 function createCloudCluster() {
                     var puffs = [];
                     var puffCount = 5;
@@ -851,9 +966,12 @@
                     var p = palette || pick(ALL_PALETTES);
                     var s = scale || 1;
                     var type = shellType || pick(SHELL_TYPES);
+                    var xRatio = x / Math.max(1, width);
 
-                    playBoom(s * 0.9);
-                    if (type === 'crackle' || type === 'crossette') setTimeout(playCrackleBurst, 180);
+                    playBoom(s * 0.9, xRatio);
+                    if (type === 'crackle' || type === 'crossette') {
+                        setTimeout(function () { playCrackleBurst(xRatio); }, 180);
+                    }
 
                     if (particles.length > MAX_PARTICLES) particles.splice(0, particles.length - MAX_PARTICLES);
 
@@ -917,6 +1035,7 @@
                     var targetX = typeof tx === 'number' ? tx : rand(width * 0.12, width * 0.88);
                     var targetY = typeof ty === 'number' ? ty : rand(height * 0.12, height * 0.44);
                     rockets.push(new Rocket(sx, height * 0.94, targetX, targetY, palette, shellType, scale));
+                    playLaunchWhoosh(targetX / Math.max(1, width));
                 }
 
                 function spawnShootingStar() {
